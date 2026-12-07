@@ -1,12 +1,49 @@
 # Performance evaluation plan (Shivansh)
 
-Status as of 2026-12-07: what is done, what is left, and why each step is done this way.
+Status as of end of day 2026-12-07: what is done, what is left, and why each step is done this way.
 
 **About AI use:** the main README says AI was used for setup, Docker, tests, comments and
-documentation, not to write the project's main code. The measurement and analysis code below
-(steps 3–7) is Shivansh's to write. AI help on these steps is limited to the README's categories:
-reviewing, writing tests, adding comments, and Docker/setup work. If that changes, update the
-"AI use" section of the main README to match.
+documentation, not to write the project's main code. The measurement and analysis code
+(`passthrough.py`, `measure_latency.py`, `measure_throughput.py`, the experiment runner, the
+analysis) is Shivansh's to write. AI help on these is limited to the README's categories:
+reviewing, testing, comments, and Docker/setup work. If that changes, update the "AI use"
+section of the main README to match.
+
+---
+
+## Resume here
+
+**Next task: step 4, write `analysis/measure_throughput.py`** (the file exists but is empty and
+not committed). The method is in step 4 below. Today's tests showed why it must use Kafka
+offsets, not Flink's REST rates (see "Findings").
+
+**Progress:** about a third done. Setup and the measurement foundation are finished. Left:
+roughly 15–20 hours of your own work, plus about 4 hours of experiments that run unattended.
+
+| # | Task | Status | Your effort | Machine time |
+|---|---|---|---|---|
+| — | Environment, data, tests | Done | | |
+| 2 | Producer baseline | Done | | |
+| 1 | Pass-through Flink job | Done (`flink/jobs/passthrough.py`) | | |
+| 3 | Latency consumer | Done (`analysis/measure_latency.py`) | | |
+| 4 | `measure_throughput.py` | **Next** (empty file) | ~1–2 h | |
+| 5 | Experiment runner | To do | ~3–5 h (the biggest piece) | |
+| 5b | Full grid on the pass-through job | To do | ~30 min | ~2 h |
+| 5c | Full grid on Maria's job | **Blocked** on Maria | ~30 min | ~2 h |
+| 6 | Analysis and charts | To do | ~3–4 h | |
+| 7 | Write-up | To do | ~3–5 h | |
+
+**To pick up again:**
+```bash
+cd ~/532project_air-anomalies
+export PATH="$HOME/.local/lima/bin:$HOME/.local/bin:$PATH"   # if not in ~/.bash_profile yet
+colima start && docker compose up -d                         # if stopped or after a reboot
+source .venv/bin/activate
+python -m unittest discover tests                            # should print OK
+# the pass-through job must be running for steps 4-5; check http://localhost:8081
+# if it isn't (e.g. after a restart):
+docker compose exec -T jobmanager flink run -d -p 2 -py /opt/flink/jobs/passthrough.py
+```
 
 ---
 
@@ -17,12 +54,18 @@ reviewing, writing tests, adding comments, and Docker/setup work. If that change
 | Docker without admin rights | Colima VM with 6 CPUs and 8 GB, set up by `setup_mac_no_sudo.sh` | The lab Mac has no sudo, so Docker Desktop can't be installed. Colima runs Docker in a user-space VM using macOS's built-in virtualization. |
 | Flink image builds on Apple Silicon | `flink/Dockerfile` installs a compiler and the JDK headers for the PyFlink install step | PyFlink's `pemja` dependency has no ARM Linux wheel, so pip compiles it. The README's old workaround (`platform: linux/amd64`) works too, but runs Flink under x86 emulation, which would distort the numbers this project measures. |
 | Kafka + Flink stack | Topics `aq-readings` and `aq-anomalies` (4 partitions each); 1 TaskManager with 4 slots | Needed for everything else. |
-| End-to-end check | A test message went Mac producer → Kafka → Flink and arrived intact, with `produce_ts_ms` | Confirms the path that latency will be measured on. |
-| Python environment | `.venv` with `confluent-kafka` and `certifi` | Producer, checker and future measurement scripts. `certifi` fixes HTTPS for the python.org Python. |
+| Python environment | `.venv` with `confluent-kafka` and `certifi` | Producer, checker and measurement scripts. `certifi` fixes HTTPS for the python.org Python. |
 | Dataset | `data/processed/readings.csv`: 118,898 readings, 9 sensors, Jun–Aug 2023 (about 291k API points used) | Same 9 sensors as the team's dataset, so results are comparable. |
 | Tests | All 14 pass, including the Kafka end-to-end test (complete and in order) | Shows the input side drops and reorders nothing, so any loss seen later comes from the Flink side. |
+| Producer baseline (step 2) | See below | Rules out the producer as a bottleneck. |
+| Pass-through job (step 1, interim) | `flink/jobs/passthrough.py`: copies `aq-readings` to `aq-anomalies` unchanged, keyed by `sensor_id`, from the latest offset | Something to test the measurement scripts on while Maria is away, and a baseline: the cost of Kafka + Flink with no computation. |
+| Latency consumer (step 3) | `analysis/measure_latency.py`: one CSV row per message, latency = Mac receive time − `produce_ts_ms`; prints `READY` (flushed) once partitions are assigned; counts malformed messages as errors | Tested at 8,000 msg/s: every message received, malformed test messages counted, not crashed on. |
 
-### Producer baseline on this machine (step 2, done 2026-12-07)
+---
+
+## Findings so far
+
+### Producer baseline (2026-12-07)
 
 Apple M2 Max, Colima VM with 6 CPUs and 8 GB, producer running on the Mac, `--spread-sensors 4`.
 The Flink job was cancelled during these runs so it didn't compete for CPU.
@@ -35,136 +78,186 @@ Raw files: `analysis/results/baseline/`.
 | high | 8,000 | 8,000.0 | 120,000 | PASS |
 | max (`--rate 0`), 3 runs | none | 235,759 / 108,303 / 224,494 | 300,000 each | PASS |
 
-What this shows:
-- **The producer is not a bottleneck.** Even the slowest max run is 13× the high preset, so any
-  limit found later is in Kafka or Flink.
+- **The producer is not a bottleneck.** Even the slowest max run is 13× the high preset.
 - **The machine is noisy.** The three max runs differ by more than 2×. Repeat every experiment
   and report the median and spread.
 - **Partitions are uneven.** 9 sensors over 4 partitions is 3+2+2+2, so partition 0 carries about
   33% of messages and the others about 22% each. At parallelism 4, the worker reading
   partition 0 sets the pace. Mention this when explaining the scaling results.
+- **`--rate 0` is bursty:** the producer sends in bursts with idle seconds between them. Use
+  fixed `--rate` steps for throughput sweeps, not `--rate 0`.
+
+### Pass-through latency (parallelism 2, 8,000 msg/s)
+
+Measured with `measure_latency.py` (exploratory runs, not yet the formal grid):
+
+| Seconds into run | p50 | p95 | p99 |
+|---|---|---|---|
+| 0–5 (warm-up) | 1,656 ms | 3,842 ms | 4,034 ms |
+| 5–30 (steady) | ~4.5 ms | ~7 ms | ~8–9 ms |
+
+- **Steady-state baseline: about 4.5 ms (p50) and 8 ms (p99)** for Kafka → Flink → Kafka with
+  no computation. Repeated in three separate runs (p99 7.7–9.0 ms).
+- **The first ~5 seconds are about 400× slower** (JVM warm-up, connections). Drop the warm-up
+  in the analysis step, or the medians are badly inflated. Keep the raw rows so the cutoff can
+  be changed later.
+- Latency stays flat at 8,000 msg/s, so nothing is falling behind at that rate.
+
+### Pass-through at the producer's maximum rate (1M messages, `--rate 0`)
+
+| Second | Produced | Received | p50 latency |
+|---|---|---|---|
+| 0 | 100,001 | 141,822 | 3,182 ms |
+| 3 | 257,349 | 103,247 | 1,275 ms |
+| 4 | 286,222 | 97,799 | 3,514 ms |
+| 5 | 276,787 | 87,980 | 4,468 ms |
+| 7–8 | 0 | ~115,000/s | (draining the backlog) |
+
+- **Saturation happens somewhere around 90,000–140,000 msg/s**: output below input, backlog
+  growing, latency rising to seconds, messages still arriving after the producer stopped.
+- **Not yet known whether that limit is Flink's or the Python latency consumer's** (it parses
+  about 100k JSON messages a second). `measure_throughput.py` settles this, because it doesn't
+  depend on the consumer. The answer decides which rates the sweep in step 5 uses.
+
+### Flink REST metrics: what works and what doesn't (tested live)
+
+| Metric | What it showed | Use it? |
+|---|---|---|
+| `numRecordsInPerSecond` (task level) | Always 0 | No: a source task has no upstream input. |
+| `Source__readings[1].numRecordsOutPerSecond` | Stuck at ~36,667/s whatever the producer did | No, not for short runs: 60-second moving average, refreshed every ~10 s. |
+| `Source__readings[1].numRecordsOut` (total) | Changes in steps every 10–15 s | Rough cross-check only, comparing values far apart. |
+| `pendingRecords` | 0, even while latency was 5 s | No: misleading here. |
+| `backPressuredTimeMsPerSecond` | Always 0 | Not for the pass-through job: Flink fuses it into one task, and backpressure is only measured between tasks. It **will** matter for Maria's job (a keyed job is split into several tasks). |
+| `busyTimeMsPerSecond` (agg=max) | 50–60 ms/s | Yes, as supporting evidence: near 1000 means a worker is saturated. Sample at the end of a run of 60 s or more. |
+| Consumer-group lag (`kafka-consumer-groups.sh`) | — | No: Flink reports its position to Kafka only on checkpoints, and checkpointing is off. |
 
 ---
 
 ## What needs to be done
 
-### 1. Agree on the output message with Maria (blocking)
+### 1. Agree on the output message with Maria (blocking for step 5c only)
 
 **What:** decide what Flink's job writes to `aq-anomalies`, and how often.
 
 **Why:** end-to-end latency is measured on Flink's output, so the output has to carry
-`produce_ts_ms` (and ideally `sensor_id`, `seq`, `run_id`). Two things need deciding:
+`produce_ts_ms` (and `sensor_id`, `seq`, `run_id`, which `measure_latency.py` requires).
+Two things need deciding:
 - **Which input record's timestamp?** A rolling average combines several readings. Agree to
   carry the **newest** input's `produce_ts_ms`. That measures "how long after the last reading
   arrived did the result appear", which is the usual definition.
 - **How many samples?** If only threshold anomalies are written, there are only a handful of
   outputs per run, too few for stable p95/p99. Ask for a measurement mode that writes every
-  aggregate (or every Nth), with an `is_anomaly` field. Anomaly detection stays the same; the
-  benchmark just gets enough data points.
+  aggregate (or every Nth), with an `is_anomaly` field.
 
 Also agree whether the rolling window is per record (keyed state, emits on each reading) or
 time-based (emits when the window closes). A time-based window adds waiting time that comes
-from the window, not from Kafka or Flink being slow. That has to be reported separately, or
-the latency numbers mean little.
+from the window, not from Kafka or Flink being slow. Report it separately.
 
-**Until then:** test the measurement scripts against a pass-through job that copies
-`aq-readings` to `aq-anomalies`. This also gives a **baseline**: the cost of Kafka + Flink
-alone, with no computation. Comparing it with Maria's job shows how much the computation adds.
+Also ask whether her job enables checkpointing. If it does and the pass-through doesn't, the
+comparison isn't like for like.
 
-### 2. Re-run the producer baseline on this machine
+### 4. Throughput measurement: `analysis/measure_throughput.py` — NEXT
 
-**What:** run the low, medium and high presets with `verify_topic.py`, and check the producer
-can exceed 8,000 msg/s here (`--rate 0`).
+**Method: Kafka topic end offsets, sampled once a second.** Summed over partitions:
+- `aq-readings` total = messages produced so far (input)
+- `aq-anomalies` total = messages Flink has written so far (output)
+- input rate and output rate = change per second
+- backlog = input total − output total (pass-through only: one output per input)
 
-**Why:** the README table was measured on a Linux machine, and says to re-run it on the machine
-used for the final experiments. If the producer can't reach a target rate on this Mac, any
-"Flink can't keep up" result at that rate would really be a producer limit.
+With confluent-kafka: `consumer.get_watermark_offsets(TopicPartition(topic, p))[1]` is a
+partition's end offset.
 
-### 3. Latency consumer (`analysis/measure_latency.py`)
+**Why this method:** it's exact, has no averaging window, doesn't depend on the Python latency
+consumer keeping up, and involves no clocks. The Flink REST rates proved unusable for this
+(see "Findings").
 
-**What:** a Kafka consumer on the Mac that reads `aq-anomalies`. For each message it records
-`receive_time_ms − produce_ts_ms` and writes one CSV row per message (`run_id`, `sensor_id`,
-`seq`, latency).
+**The script should:**
+1. take the topics, sampling interval, duration and output file as options
+2. every second, write `time, in_total, out_total, in_rate, out_rate, backlog` to a CSV
+3. optionally record `busyTimeMsPerSecond` (agg=max) from
+   `GET /jobs/<job_id>/vertices/<vertex_id>/subtasks/metrics?get=busyTimeMsPerSecond&agg=max`
+4. stop on Ctrl+C or after the duration
 
-**Why these choices:**
-- **Measure on the Mac, not inside Flink.** The producer stamps `produce_ts_ms` with the Mac's
-  clock, while Flink runs inside the Colima VM, whose clock can drift a few milliseconds from
-  the Mac's. Reading both timestamps from the same clock removes that error. The latency then
-  includes the hop out through Kafka, which is fair, because a real consumer would see it too.
-- **Filter by `run_id`** so leftover messages from earlier runs don't mix in.
-- **Save raw rows, not just averages**, so percentiles and plots can be recomputed later
-  without re-running experiments.
+**Open questions to decide while writing it:**
+- The first sample has no previous value to compute a rate from: what is written for it?
+- Maria's job won't write one output per input, so `in_total − out_total` stops meaning
+  backlog. Candidate replacement for the input side: the Flink source's `numRecordsOut` (what
+  Flink has read), compared with `aq-readings`' end offset.
 
-### 4. Throughput measurement
+**Definition of sustainable throughput:** run fixed rates in steps (for example 16k, 32k,
+64k, 96k, 128k msg/s) for 60 s each. A rate is sustainable if, after warm-up, the backlog stays
+flat (it may wobble but doesn't grow). The maximum sustainable throughput is the highest rate
+that passes. Repeat at parallelism 1, 2 and 4.
 
-**What:** for each run, record:
-- the producer's actual rate (`--rate-log`, already built)
-- Flink's processing rate and backpressure, from its REST API on port 8081
-  (`numRecordsInPerSecond`, `backPressuredTimeMsPerSecond`)
-- consumer lag: whether the Flink consumer group is falling behind on `aq-readings`
-
-**Why:** "throughput" here means the highest input rate Flink can sustain, not just the rate it
-was given. The signal that a rate is too high is steadily growing lag, or high backpressure,
-with latency climbing throughout the run. At 500, 2,000 and 8,000 msg/s Flink may keep up at
-every setting, so also run at increasing rates (for example, doubling them, or `--rate 0`)
-until lag grows, to find the saturation point for each parallelism.
+**First test once written:** re-run the 1M-message max-rate burst with both scripts. If
+`aq-anomalies`' end offset keeps pace with input while the latency consumer falls behind, the
+~100k msg/s limit was the consumer's, not Flink's.
 
 ### 5. Experiment runner (`analysis/run_experiments.py` or a shell script)
 
 **What:** run every combination automatically:
-- **Rate:** 500, 2,000, 8,000, plus the higher rates from step 4
-- **Flink parallelism:** 1, 2, 4 (submitted with `flink run -p P`)
+- **Rate:** 500, 2,000, 8,000 (latency grid), plus the sweep rates from step 4 (throughput)
+- **Flink parallelism:** 1, 2, 4. Always pass `-p` to `flink run`; the default in
+  `docker-compose.yml` is 2, and every run's setting should be on record.
 - **Kafka partitions:** 4 to start; 8 as a follow-up. That needs
   `INPUT_PARTITIONS=8 docker compose up -d` after `down -v`, `--spread-sensors 8`, and more
   TaskManager slots.
 
-For each combination: cancel the old job, submit the new one, wait until it is running, start
-the latency consumer, run the producer for a fixed time with `--spread-sensors`,
-`--rate-log` and `--stats-out`, run `verify_topic.py`, and save everything under
-`analysis/results/<run_id>/`.
+For each combination:
+1. cancel any running job (`PATCH /jobs/<id>?mode=cancel`) and wait until it's cancelled
+2. submit the job with `-p P` and wait until it's RUNNING
+3. start `measure_latency.py` and `measure_throughput.py`, and wait for `READY`
+4. run the producer for a fixed time with `--spread-sensors`, `--rate-log` and `--stats-out`
+5. wait for the consumers to finish, then run `verify_topic.py`
+6. save everything under `analysis/results/raw/<experiment>/<run>/`, with a small JSON of the
+   settings (rate, parallelism, partitions, repeat number, job name)
 
 **Why these choices:**
-- **About 60-second runs, with the first 10–15 s discarded:** the JVM's just-in-time compiler
-  and Kafka connections make the first seconds slow. Including them inflates the averages.
-- **3 repeats per combination:** a shared VM is noisy. Repeats show whether a difference
-  between two settings is real or noise. Report the median and the spread.
-- **Automated, not by hand:** about 3 rates × 3 parallelism settings × 3 repeats is already 27
-  runs. A script also makes the results repeatable by teammates.
+- **About 60-second runs, with at least the first 5–10 s discarded in analysis:** see the
+  warm-up finding above.
+- **3 repeats per combination** (5 if repeats disagree a lot): the machine is noisy.
+- **Automated, not by hand:** reproducible by teammates and safe to run unattended.
 - **`--spread-sensors` always equal to the partition count:** with only 9 sensors, Kafka's
-  hashing leaves partitions empty, and parallelism above the number of busy partitions does
-  nothing (see the main README).
+  hashing leaves partitions empty.
+
+Housekeeping: add `analysis/results/raw/` to `.gitignore`. The existing `results/raw/` rule
+only matches a folder at the repo root.
 
 ### 6. Analysis and charts
 
 **What:** a script or notebook that reads `analysis/results/` and produces:
-- latency p50, p95 and p99 against input rate, one line per parallelism setting
+- latency p50, p95 and p99 against input rate, one line per parallelism setting (warm-up dropped)
 - maximum sustainable throughput against parallelism (does 4 give twice the throughput of 2?)
 - a latency distribution (CDF) for a few representative runs
-- one summary table with every combination
+- one summary table with every combination, including the spread across repeats
 
 **Why:** averages hide tail latency, and tail latency is what an alerting system cares about.
 The throughput-against-parallelism chart answers the project's main question, whether adding
-Flink workers scales. Expect sub-linear scaling, because all workers share one 6-CPU VM with
-Kafka and the producer.
+Flink workers scales. Expect sub-linear scaling: all workers share one 6-CPU VM with Kafka,
+the producer runs on the same Mac, and partition 0 carries a third of the data.
 
 ### 7. Write-up: threats to validity
 
 Record the setup so results can be interpreted:
-- Mac model, CPU count and memory; Colima VM size (6 CPUs, 8 GB); Docker, Kafka and Flink versions
-- the producer runs on the same machine, sharing CPU with the VM
+- Mac model (M2 Max), CPU count and memory; Colima VM size (6 CPUs, 8 GB); Docker 29.5,
+  Kafka 3.7.0 and Flink 1.18.1
+- the producer and both measurement consumers run on the same machine, sharing CPU with the VM
 - a single Kafka broker with replication factor 1, so no replication cost (unlike production)
+- uneven partitions (3+2+2+2 sensors)
 - the event-time replay: 3 months of 10-minute data replayed in minutes, so event time moves
   far faster than wall-clock time. That matters for any event-time window or watermark settings.
+- the pass-through job runs without checkpointing
 
 ---
 
 ## Order of work
 
-1. Step 2 (baseline) and the pass-through job from step 1. These need nobody else.
-2. Steps 3 and 4: measure against the pass-through job.
-3. Step 5: automate it. Run the full grid on the pass-through job as the baseline.
-4. Once Maria's job writes to `aq-anomalies` in the agreed format: run the full grid on it.
-5. Steps 6 and 7.
+1. ~~Producer baseline, pass-through job, latency consumer~~ (done 2026-12-07)
+2. **Step 4: `measure_throughput.py`**, then the max-rate test to find whose limit ~100k msg/s is
+3. Step 5: the runner. Start the pass-through grid running, and write the chart code (step 6)
+   while it runs
+4. When Maria's job writes to `aq-anomalies` in the agreed format: run the same grid on it
+5. Steps 6 and 7
 
 ## Day-to-day commands
 
