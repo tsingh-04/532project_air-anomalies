@@ -45,6 +45,42 @@ python -m unittest discover tests                            # should print OK
 docker compose exec -T jobmanager flink run -d -p 2 -py /opt/flink/jobs/passthrough.py
 ```
 
+### Starting on a fresh machine
+
+The 2026-12-07 lab machine was erased afterwards. Only git survives; the API key, data, venv and
+Docker VM must be recreated. On a new Mac without admin rights (Apple Silicon):
+
+```bash
+git clone https://github.com/tsingh-04/532project_air-anomalies.git
+cd 532project_air-anomalies
+git checkout shivansh/setup-and-plan
+git config user.name "serial-optimizer"
+git config user.email "333531676+serial-optimizer@users.noreply.github.com"
+
+bash setup_mac_no_sudo.sh                        # Docker via Colima, no sudo (~2 min + VM start)
+export PATH="$HOME/.local/lima/bin:$HOME/.local/bin:$PATH"   # also add to ~/.bash_profile
+
+python3 -m venv .venv && source .venv/bin/activate
+pip install -r producer/requirements.txt certifi
+
+# API key: the file must be named .env and contain the variable name, not just the key
+echo "PURPLEAIR_API_KEY=<your read key>" > .env
+
+# Data: restore the backup (aq-data-backup.tar.gz, 1.2 MB, from the repo root)...
+tar -xzf /path/to/aq-data-backup.tar.gz
+# ...or re-download (about 291k API points; see data/README.md):
+#   export SSL_CERT_FILE=$(python -m certifi)   # python.org Python has no CA certificates
+#   then run the data/README.md steps
+
+docker compose up -d --build                     # first build ~5-10 min
+python -m unittest discover tests                # 14 tests, OK
+docker compose exec -T jobmanager flink run -d -p 2 -py /opt/flink/jobs/passthrough.py
+```
+
+On an Intel Mac or Linux, install Docker another way and skip `setup_mac_no_sudo.sh`.
+Re-run the producer baseline (step 2) on any new machine before comparing numbers: every
+result in this file was measured on the M2 Max lab Mac.
+
 ---
 
 ## Done
