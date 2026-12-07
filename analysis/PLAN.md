@@ -22,6 +22,28 @@ reviewing, writing tests, adding comments, and Docker/setup work. If that change
 | Dataset | `data/processed/readings.csv`: 118,898 readings, 9 sensors, Jun–Aug 2023 (about 291k API points used) | Same 9 sensors as the team's dataset, so results are comparable. |
 | Tests | All 14 pass, including the Kafka end-to-end test (complete and in order) | Shows the input side drops and reorders nothing, so any loss seen later comes from the Flink side. |
 
+### Producer baseline on this machine (step 2, done 2026-12-07)
+
+Apple M2 Max, Colima VM with 6 CPUs and 8 GB, producer running on the Mac, `--spread-sensors 4`.
+The Flink job was cancelled during these runs so it didn't compete for CPU.
+Raw files: `analysis/results/baseline/`.
+
+| Run | Target (msg/s) | Actual (msg/s) | Messages | Drop/order check |
+|---|---|---|---|---|
+| low | 500 | 500.1 | 7,500 | PASS |
+| medium | 2,000 | 2,000.1 | 30,000 | PASS |
+| high | 8,000 | 8,000.0 | 120,000 | PASS |
+| max (`--rate 0`), 3 runs | none | 235,759 / 108,303 / 224,494 | 300,000 each | PASS |
+
+What this shows:
+- **The producer is not a bottleneck.** Even the slowest max run is 13× the high preset, so any
+  limit found later is in Kafka or Flink.
+- **The machine is noisy.** The three max runs differ by more than 2×. Repeat every experiment
+  and report the median and spread.
+- **Partitions are uneven.** 9 sensors over 4 partitions is 3+2+2+2, so partition 0 carries about
+  33% of messages and the others about 22% each. At parallelism 4, the worker reading
+  partition 0 sets the pace. Mention this when explaining the scaling results.
+
 ---
 
 ## What needs to be done
