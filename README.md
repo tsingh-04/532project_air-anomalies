@@ -24,7 +24,9 @@ CSV of readings ──> replay_producer.py ──> Kafka topic: aq-readings ─�
 
 ## Prerequisites
 
-- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (give it at least 4 GB of memory)
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (give it at least 4 GB of memory).
+  On a Mac where you have no admin rights, run `bash setup_mac_no_sudo.sh` instead: it installs
+  Docker through Colima in your home folder, with no sudo or Homebrew needed
 - Python 3.10+
 - Git
 
@@ -152,7 +154,11 @@ duplicates and no reordering.
 
 - **Producer can't connect:** use `localhost:9094` from your laptop. Inside Docker (Flink), the address is `kafka:9092`.
 - **Port already in use:** something else is using 8080, 8081, or 9094. Stop it, or change the left-hand port number in `docker-compose.yml`.
-- **Flink image build fails on `pip install apache-flink`:** usually a network problem or missing build tools. Retry with `docker compose build --no-cache jobmanager`. On Apple Silicon, add `platform: linux/amd64` under `jobmanager` and `taskmanager` if the build still fails.
+- **Flink image build fails on `pip install apache-flink`:** usually a network problem. Retry with `docker compose build --no-cache jobmanager`. The Dockerfile builds natively on Apple Silicon (it installs the compiler and JDK headers PyFlink needs there). Avoid `platform: linux/amd64`: Flink would then run under x86 emulation, which distorts throughput and latency measurements.
+- **`flink run -d -py .../smoke_test.py` never returns:** the job is running (check http://localhost:8081); the script ends with `.wait()`, which keeps the client waiting. Press Ctrl+C; the job keeps running.
+- **`CERTIFICATE_VERIFY_FAILED` when downloading PurpleAir data on a Mac:** the python.org installer ships without CA certificates. Run `pip install certifi` in your venv, then `export SSL_CERT_FILE=$(python -m certifi)` before the `data_prep` scripts.
+- **"No API key found" although `.env` exists:** the file must be named `.env` and contain `PURPLEAIR_API_KEY=your-key`, not the key alone.
+- **`Connect to ipv6#[::1]:9094 failed` messages with Colima:** harmless. Colima forwards the port over IPv4 only, and the Kafka client falls back to it.
 
 ## Team
 
@@ -170,6 +176,7 @@ We used Claude (Anthropic) as a coding assistant to do the following:
 - write code comments that explain what each part does and how to run it
 - write test cases
 - write the Docker Compose file and `setup.sh`
+- set up Docker on a Mac without admin rights (`setup_mac_no_sudo.sh`) and fix the Flink Dockerfile so it builds on Apple Silicon
 - organize and format this README
 
 Everything it produced was reviewed, ran, tested, and verified.  
