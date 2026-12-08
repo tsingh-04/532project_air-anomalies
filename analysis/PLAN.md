@@ -31,6 +31,12 @@ tested; the grids were started but **not finished** (lab machine had to be left)
    defend, then `git add -f analysis/results/summary`.
 3. Record the findings here, write up step 7, then message Maria (bugs listed below).
 
+**Partial grid, 2026-12-08** (4 of 27 latency runs, then the machine had to be left; summary
+in `analysis/results/partial_2026-12-08/`): p50 7.1 / 4.9 / 4.6 ms at 500 / 2,000 / 8,000 msg/s
+(p=1), p99 8.0–8.8 ms, all PASS. Latency is *lower* at higher rates: worth explaining in the
+write-up (likely batching: the producer's `linger.ms` is 5, and at low rates a batch waits for
+it to expire). One repeat only; rerun the full grid.
+
 **Before measuring on any machine:** check `lsof -nP -iTCP:9094 -sTCP:LISTEN` shows only ONE
 `ssh` process from today. On 2026-12-08 a Colima VM from the previous day was still running
 (its files deleted, the VM not stopped) and held ports 8081/9094, so every test went to the

@@ -1,0 +1,5 @@
+experiment,job,mode,rate,parallelism,partitions,repeat,in_rate,out_rate,backlog_growth,backlog_growth_per_s,max_backlog,sustainable,producer_ok,drain_s,busy_max
+passthrough_latency,passthrough,latency,500,1,4,1,499.92321631406395,499.8763727088216,1,0.020791317596087776,0,True,True,0.0,26.0
+passthrough_latency,passthrough,latency,2000,1,4,1,1999.9827414600566,2000.6914749525163,-1,-0.020366183958834234,0,True,True,0.0,45.0
+passthrough_latency,passthrough,latency,8000,1,4,1,8000.417065732211,8001.163712776881,-5,-0.10191186654247182,0,True,True,0.0,55.0
+passthrough_latency,passthrough,latency,500,2,4,1,499.89203948798433,499.90848122269676,0,0.0,2347,True,True,0.0,8.0
