@@ -61,8 +61,8 @@ class ReadingFunctionJobTest {
 
             List<String> logs = appender.getMessages();
 
-            String windowStart = "1793524800000"; // 2026-11-01 12:00 UTC
-            String windowEnd = "1793526600000";   // 2026-11-01 12:30 UTC
+            String windowStart = "1793534400000"; // 2026-11-01 12:00 UTC
+            String windowEnd = "1793536200000";   // 2026-11-01 12:30 UTC
 
             assertTrue(logs.stream().anyMatch(s ->
                     s.contains("ReadingStatsSink") &&
@@ -90,7 +90,16 @@ class ReadingFunctionJobTest {
 
             assertFalse(logs.stream().anyMatch(s ->
                     s.contains("ReadingAnomalySink") &&
-                            s.contains("sensorId=100001,")
+                            s.contains("sensorId=100001,") &&
+                            s.contains("windowStart=1793534400000") &&
+                            s.contains("windowEnd=1793536200000")
+            ));
+
+            assertTrue(logs.stream().anyMatch(s ->
+                    s.contains("ReadingAnomalySink") &&
+                            s.contains("sensorId=100001,") &&
+                            s.contains("windowStart=1793536200000") &&
+                            s.contains("average=45.0")
             ));
 
 //            assertTrue(logs.stream().anyMatch(
