@@ -12,13 +12,13 @@ CSV of readings ──> replay_producer.py ──> Kafka topic: aq-readings ─�
 ```
 .
 ├── docker-compose.yml      Kafka, Kafka UI, Flink JobManager + TaskManager
-├── data_prep/             PurpleAir download + cleaning              (Partner 3)
-├── producer/               Kafka replay producer + topic checker     (Partner 3)
+├── data_prep/             PurpleAir download + cleaning              
+├── producer/               Kafka replay producer + topic checker     
 ├── tests/                  Unit tests + Kafka end-to-end test
 ├── flink/
 │   ├── Dockerfile          Flink 1.18 + PyFlink + Kafka connector
-│   └── jobs/               Flink streaming jobs                      (Partner 2)
-├── analysis/               Measurements, experiments, charts         (Partner 1)
+│   └── jobs/               Flink streaming jobs                      
+├── analysis/               Measurements, experiments, charts         
 └── data/                   Data notes (the downloaded data itself is git-ignored)
 ```
 
@@ -122,18 +122,33 @@ sensor still goes to exactly one partition, so per-sensor order is unchanged.
 
 ### Results so far
 
-15-second runs per preset over the real data (9 sensors, Jun–Aug 2023), on a Linux machine
-with this Compose setup and `--spread-sensors 4`. Re-run these on the machine used for the
-final experiments.
+The replay producer was measured at three input rates against the 4-partition `aq-readings`
+topic, using the real PurpleAir data (9 sensors). Each run lasted 30 seconds.
 
-| Preset | Target (msg/s) | Actual (msg/s) | Messages | Partitions used | Drop/order check |
-|---|---|---|---|---|---|
-| low | 500 | 500.1 | 7,500 | 4 of 4 | PASS |
-| medium | 2,000 | 2,000.1 | 30,000 | 4 of 4 | PASS |
-| high | 8,000 | 8,000.0 | 120,000 | 4 of 4 | PASS |
+![Producer send rate: target vs. actual](analysis/results/send_rate.png)
 
-Every run sent all its messages with none failed, and the checker found no drops, no
-duplicates and no reordering.
+| Preset | Target (msg/s) | Actual (msg/s) | Error | Messages sent | Failed | Partitions used | Order / drop check |
+|---|---|---|---|---|---|---|---|
+| low | 500 | 500.0 | +0.00% | 15,000 | 0 | 4 of 4 | PASS |
+| medium | 2,000 | 2,000.0 | +0.00% | 60,000 | 0 | 4 of 4 | PASS |
+| high | 8,000 | 8,000.0 | +0.00% | 240,000 | 0 | 4 of 4 | PASS |
+
+**What the results show**
+- The producer reached every target rate with no failed messages, so ingestion is not
+  the bottleneck up to 8,000 msg/s.
+- The checker found no drops, no duplicates and no reordering. Keying by `sensor_id`
+  kept each sensor's readings in order within a single partition.
+- Load across partitions is uneven because 9 sensors cannot divide evenly over 4
+  partitions: partition 0 received about 33% of messages and the others about 22% each.
+  This may affect the Flink parallelism results.
+
+These results measure the producer only. Flink throughput and end-to-end latency are
+reported in the sections below.
+
+**Reproduce:** `bash analysis/run_experiments.sh` (needs Docker running; about 2-3 minutes
+once the images are pulled). It writes the table to `analysis/results/results_table.md`.
+Re-run it on the machine used for the final experiments, since absolute numbers depend
+on hardware.
 
 ## Experiment knobs
 
@@ -170,13 +185,16 @@ duplicates and no reordering.
 
 ## AI use
 
-We used Claude (Anthropic) as a coding assistant to do the following:
+Claude (Anthropic) was used as a coding assistant to do the following:
 
-- set up annd organize project files and folders
-- write code comments that explain what each part does and how to run it
-- write test cases
-- write the Docker Compose file and `setup.sh`
-- set up Docker on a Mac without admin rights (`setup_mac_no_sudo.sh`) and fix the Flink Dockerfile so it builds on Apple Silicon
-- organize and format this README
+- Setting up and organizing the project files and directory structure.
+- Assisting with PurpleAir API requests and historical data retrieval.
+- Refining data preprocessing and cleaning scripts.
+- Debugging implementation and configuration issues.
+- Setting up Docker on a Mac without admin rights (`setup_mac_no_sudo.sh`) and fixing the Flink Dockerfile so it builds on Apple Silicon.
+- Developing unit tests and message correctness verification scripts.
+- Creating performance experiment scripts, results tables, and visualizations.
+- Improving code readability.
+- Drafting and revising README documentation.
 
-Everything it produced was reviewed, ran, tested, and verified.  
+Everything produced was reviewed, ran, tested, and verified.  

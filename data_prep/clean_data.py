@@ -11,7 +11,8 @@ Cleaning rules:
   - a channel value is invalid if it is missing, negative or above 1000 ug/m3
   - both channels must be valid; pm25 = average of A and B
   - drop the row if A and B disagree: |A-B| > 5 AND |A-B| / average > 70%
-    (the EPA's rule for PurpleAir data, Barkjohn et al. 2021)
+    (the A/B check used by EPA's AirNow Fire and Smoke Map; Barkjohn et al. 2021
+    used a similar 5 ug/m3 and 60% check on 24-hour averages)
   - round timestamps down to the 10-minute grid and drop duplicates
   - drop sensors with less than half as many rows as the best sensor
 

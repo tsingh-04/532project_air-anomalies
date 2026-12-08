@@ -5,6 +5,7 @@ data/processed/
 
 # Experiment output (commit the final charts/CSVs on purpose if needed)
 results/raw/
+analysis/results/
 
 # Python
 __pycache__/

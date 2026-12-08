@@ -13,8 +13,7 @@ section of the main README to match.
 
 ## Resume here
 
-**Next task: step 4, write `analysis/measure_throughput.py`** (the file exists but is empty and
-not committed). The method is in step 4 below. Today's tests showed why it must use Kafka
+**Next task: step 4, write `analysis/measure_throughput.py`** (not in git yet). The method is in step 4 below. Today's tests showed why it must use Kafka
 offsets, not Flink's REST rates (see "Findings").
 
 **Progress:** about a third done. Setup and the measurement foundation are finished. Left:
@@ -29,7 +28,7 @@ roughly 15–20 hours of your own work, plus about 4 hours of experiments that r
 | 4 | `measure_throughput.py` | **Next** (empty file) | ~1–2 h | |
 | 5 | Experiment runner | To do | ~3–5 h (the biggest piece) | |
 | 5b | Full grid on the pass-through job | To do | ~30 min | ~2 h |
-| 5c | Full grid on Maria's job | **Blocked** on Maria | ~30 min | ~2 h |
+| 5c | Full grid on Maria's job | **Blocked**: her job exists but has bugs (see "Changes from teammates") | ~30 min | ~2 h |
 | 6 | Analysis and charts | To do | ~3–4 h | |
 | 7 | Write-up | To do | ~3–5 h | |
 
@@ -44,6 +43,40 @@ python -m unittest discover tests                            # should print OK
 # if it isn't (e.g. after a restart):
 docker compose exec -T jobmanager flink run -d -p 2 -py /opt/flink/jobs/passthrough.py
 ```
+
+### Changes from teammates (checked 2026-12-08)
+
+**`main` merged into this branch on 2026-12-08** (Tisya's producer results). Effects on this plan:
+- `.gitignore` now ignores all of `analysis/results/`. Files already committed (the
+  `baseline/` folder) stay tracked, but **any new result must be added with `git add -f`**.
+  This also covers the old housekeeping item for `analysis/results/raw/`.
+- `analysis/run_experiments.sh` and `make_results.py` are Tisya's producer-only rate runs
+  (they write `analysis/results/{low,medium,high}.*`). Don't overwrite them: name the step 5
+  runner something else, e.g. `analysis/run_grid.py`.
+- The README's "AI use" list was rewritten on `main`; the merge kept her list and added the
+  no-admin Docker / ARM Dockerfile item.
+
+**Maria's job is on `origin/marsof02/flink`, not merged.** Java (`flink/java/`, built with
+Maven into `airquality-0.1.jar`), started with the argument `kafka`. It writes every window
+result to `aq-anomalies` with `is_anomaly`, so the "how many samples" question in step 1 is
+settled. Before step 5c can run, tell her:
+- **Bug, blocks latency measurement:** `ReadingParser.parseKafka` reads `seq`, `run_id` and
+  `produce_ts_ms` but never calls `setSeq`/`setRunId`/`setProduceTsMs`, so every output has
+  `produce_ts_ms: 0` and `measure_latency.py` rejects all of them as bad messages.
+- **Bug:** `statsToKafkaJson` writes `"pa_" + sensorId`, but `sensor_id` already starts with
+  `pa_`, giving `pa_pa_3642`.
+- **Starts from the earliest offset** with a fixed group id, so each run re-reads all old
+  data. The pass-through job uses the latest offset; hers should too (or the runner must
+  `down -v` between runs).
+- **Windows:** sliding event-time windows (30 min, slide 10 min), 1 min out-of-orderness.
+  Each reading is in 3 windows; results appear only when the watermark passes the window
+  end, so latency includes window wait (report it separately, see step 1). The watermark
+  needs every source partition to advance: at parallelism above the number of partitions
+  with data, idle subtasks can stall it (consider `withIdleness`).
+- **No checkpointing**, same as the pass-through: like for like.
+- Her `flink/Dockerfile` adds `COPY java/target/airquality-0.1.jar`, so the image build fails
+  unless the jar is built first (`mvn package` in `flink/java`). Her compose change mounts
+  `flink/java/target` at `/opt/flink/java-jars`.
 
 ### Starting on a fresh machine
 
@@ -229,7 +262,7 @@ that passes. Repeat at parallelism 1, 2 and 4.
 `aq-anomalies`' end offset keeps pace with input while the latency consumer falls behind, the
 ~100k msg/s limit was the consumer's, not Flink's.
 
-### 5. Experiment runner (`analysis/run_experiments.py` or a shell script)
+### 5. Experiment runner (`analysis/run_grid.py` or a shell script; `run_experiments.sh` is Tisya's)
 
 **What:** run every combination automatically:
 - **Rate:** 500, 2,000, 8,000 (latency grid), plus the sweep rates from step 4 (throughput)
@@ -256,8 +289,8 @@ For each combination:
 - **`--spread-sensors` always equal to the partition count:** with only 9 sensors, Kafka's
   hashing leaves partitions empty.
 
-Housekeeping: add `analysis/results/raw/` to `.gitignore`. The existing `results/raw/` rule
-only matches a folder at the repo root.
+Housekeeping: done by the `main` merge (`analysis/results/` is ignored). Commit chosen
+summaries and charts with `git add -f`.
 
 ### 6. Analysis and charts
 

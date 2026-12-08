@@ -1,0 +1,3 @@
+15000 messages, 9 sensors, 4 partitions used
+  messages per partition: p0=4,962, p1=3,348, p2=3,344, p3=3,346
+PASS: nothing dropped, every sensor in order and in one partition
