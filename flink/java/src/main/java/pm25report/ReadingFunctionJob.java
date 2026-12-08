@@ -34,7 +34,8 @@ public class ReadingFunctionJob {
         DataStream<Reading> timestampedReadings = readings
                 .assignTimestampsAndWatermarks(WatermarkStrategy.<Reading>forBoundedOutOfOrderness(
                         Duration.ofMinutes(1)
-                ).withTimestampAssigner((reading, timestamp) -> reading.getTimestamp()))
+                ).withTimestampAssigner((reading, timestamp) -> reading.getTimestamp())
+                .withIdleness(Duration.ofSeconds(30)))
                 .name("timestamped-readings");
 
         // Compute rolling averages and maximum

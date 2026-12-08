@@ -15,7 +15,7 @@ public class ReadingKafkaSource {
                 )
                 .setTopics("aq-readings")
                 .setGroupId("purpleair-flink")
-                .setStartingOffsets(OffsetsInitializer.earliest())
+                .setStartingOffsets(OffsetsInitializer.latest())
                 .setValueOnlyDeserializer(new SimpleStringSchema())
                 .build();
 
