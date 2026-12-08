@@ -1,22 +1,25 @@
 # Performance evaluation plan (Shivansh)
 
-Status as of end of day 2026-12-07: what is done, what is left, and why each step is done this way.
+Status as of 2026-12-08: what is done, what is left, and why each step is done this way.
 
 **About AI use:** the main README says AI was used for setup, Docker, tests, comments and
 documentation, not to write the project's main code. The measurement and analysis code
 (`passthrough.py`, `measure_latency.py`, `measure_throughput.py`, the experiment runner, the
 analysis) is Shivansh's to write. AI help on these is limited to the README's categories:
-reviewing, testing, comments, and Docker/setup work. If that changes, update the "AI use"
-section of the main README to match.
+reviewing, testing, comments, debugging, and Docker/setup work. `measure_throughput.py` was
+written by Shivansh; AI debugged and fixed it on 2026-12-08 (listed in the README). If AI does
+more than this, update the "AI use" section of the main README to match.
 
 ---
 
 ## Resume here
 
-**Next task: step 4, write `analysis/measure_throughput.py`** (not in git yet). The method is in step 4 below. Today's tests showed why it must use Kafka
-offsets, not Flink's REST rates (see "Findings").
+**Next task: step 5, the experiment runner (`analysis/run_grid.py`).** Step 4 is done and
+answered the open question: the pass-through job keeps up with ~290k msg/s, so the ~100k msg/s
+limit was the Python latency consumer's (see "Findings"). Before writing the sweep, find the
+producer's highest *steady* fixed rate (see step 4, "Sweep rates").
 
-**Progress:** about a third done. Setup and the measurement foundation are finished. Left:
+**Progress:** a bit under half done. Setup and the measurement foundation are finished. Left:
 roughly 15–20 hours of your own work, plus about 4 hours of experiments that run unattended.
 
 | # | Task | Status | Your effort | Machine time |
@@ -25,7 +28,7 @@ roughly 15–20 hours of your own work, plus about 4 hours of experiments that r
 | 2 | Producer baseline | Done | | |
 | 1 | Pass-through Flink job | Done (`flink/jobs/passthrough.py`) | | |
 | 3 | Latency consumer | Done (`analysis/measure_latency.py`) | | |
-| 4 | `measure_throughput.py` | **Next** (empty file) | ~1–2 h | |
+| 4 | `measure_throughput.py` | Done (`analysis/measure_throughput.py`) | | |
 | 5 | Experiment runner | To do | ~3–5 h (the biggest piece) | |
 | 5b | Full grid on the pass-through job | To do | ~30 min | ~2 h |
 | 5c | Full grid on Maria's job | **Blocked**: her job exists but has bugs (see "Changes from teammates") | ~30 min | ~2 h |
@@ -184,9 +187,28 @@ Measured with `measure_latency.py` (exploratory runs, not yet the formal grid):
 
 - **Saturation happens somewhere around 90,000–140,000 msg/s**: output below input, backlog
   growing, latency rising to seconds, messages still arriving after the producer stopped.
-- **Not yet known whether that limit is Flink's or the Python latency consumer's** (it parses
-  about 100k JSON messages a second). `measure_throughput.py` settles this, because it doesn't
-  depend on the consumer. The answer decides which rates the sweep in step 5 uses.
+- **That limit was the Python latency consumer's, not Flink's** (settled 2026-12-08, below).
+
+### Pass-through throughput, measured from Kafka offsets (2026-12-08)
+
+`measure_throughput.py` during a 1M-message `--rate 0` burst, parallelism 2, one run:
+
+| Second | Input (msg/s) | Output (msg/s) | Backlog |
+|---|---|---|---|
+| 1 | 35,919 | 67,529 | 25,146 |
+| 2 | 315,846 | 368,093 | −1,133 |
+| 3 | 289,156 | 289,203 | −2,184 |
+| 4 | 282,088 | 281,989 | −1,052 |
+| 5 | 33,079 | 31,693 | 0 |
+
+- **Flink kept pace with the producer's maximum (~290k msg/s)**: both totals grew by exactly
+  1,000,000 and finished in the same one-second sample, with no backlog to drain. So the
+  pass-through job's limit is above what one producer process sends.
+- **Backlog wobbles by about ±2k during bursts.** The output topic is queried a few ms after
+  the input one; at 290k msg/s that is ~1.5k messages. Treat |backlog| < ~2k as flat.
+- **`busyTimeMsPerSecond` lags**: it read 0 during the burst and 9 after it. Read it at the end
+  of runs of 60 s or more, as planned.
+- One run only; repeat once in the step 5 grid before relying on it.
 
 ### Flink REST metrics: what works and what doesn't (tested live)
 
@@ -225,7 +247,7 @@ from the window, not from Kafka or Flink being slow. Report it separately.
 Also ask whether her job enables checkpointing. If it does and the pass-through doesn't, the
 comparison isn't like for like.
 
-### 4. Throughput measurement: `analysis/measure_throughput.py` — NEXT
+### 4. Throughput measurement: `analysis/measure_throughput.py` — DONE
 
 **Method: Kafka topic end offsets, sampled once a second.** Summed over partitions:
 - `aq-readings` total = messages produced so far (input)
@@ -253,8 +275,14 @@ consumer keeping up, and involves no clocks. The Flink REST rates proved unusabl
   backlog. Candidate replacement for the input side: the Flink source's `numRecordsOut` (what
   Flink has read), compared with `aq-readings`' end offset.
 
-**Definition of sustainable throughput:** run fixed rates in steps (for example 16k, 32k,
-64k, 96k, 128k msg/s) for 60 s each. A rate is sustainable if, after warm-up, the backlog stays
+**Sweep rates (updated 2026-12-08):** the pass-through job kept up with ~290k msg/s, so the
+old steps (16k–128k) would never find its limit. First find the producer's highest steady
+`--rate` (try 100k, 150k, 200k for 60 s each, and check `--rate-log` holds the target). If
+Flink at parallelism 1 still keeps up with that, the pass-through's limit can't be reached
+with one producer: either run 2–3 producer processes in parallel, or report "at least X" and
+spend the sweep on Maria's job, whose windows will cost far more per message.
+
+**Definition of sustainable throughput:** run fixed rates in steps for 60 s each. A rate is sustainable if, after warm-up, the backlog stays
 flat (it may wobble but doesn't grow). The maximum sustainable throughput is the highest rate
 that passes. Repeat at parallelism 1, 2 and 4.
 
@@ -322,8 +350,9 @@ Record the setup so results can be interpreted:
 ## Order of work
 
 1. ~~Producer baseline, pass-through job, latency consumer~~ (done 2026-12-07)
-2. **Step 4: `measure_throughput.py`**, then the max-rate test to find whose limit ~100k msg/s is
-3. Step 5: the runner. Start the pass-through grid running, and write the chart code (step 6)
+2. ~~Step 4: `measure_throughput.py`, and the max-rate test~~ (done 2026-12-08: the limit
+   was the latency consumer's)
+3. **Next:** find the producer's highest steady rate, then step 5: the runner. Start the pass-through grid running, and write the chart code (step 6)
    while it runs
 4. When Maria's job writes to `aq-anomalies` in the agreed format: run the same grid on it
 5. Steps 6 and 7

@@ -191,6 +191,7 @@ Claude (Anthropic) was used as a coding assistant to do the following:
 - Assisting with PurpleAir API requests and historical data retrieval.
 - Refining data preprocessing and cleaning scripts.
 - Debugging implementation and configuration issues.
+- Debugging and fixing the throughput measurement script (`analysis/measure_throughput.py`): Kafka partition assignment, per-topic timing of the rate calculation, and the output format.
 - Setting up Docker on a Mac without admin rights (`setup_mac_no_sudo.sh`) and fixing the Flink Dockerfile so it builds on Apple Silicon.
 - Developing unit tests and message correctness verification scripts.
 - Creating performance experiment scripts, results tables, and visualizations.
