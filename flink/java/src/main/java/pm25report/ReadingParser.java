@@ -66,7 +66,7 @@ public class ReadingParser {
         ObjectMapper mapper = new ObjectMapper();
         ObjectNode json = mapper.createObjectNode();
 
-        json.put("sensor_id", "pa_" + stats.getSensorId());
+        json.put("sensor_id", stats.getSensorId());
         json.put("seq", stats.getSeq());
         json.put("run_id", stats.getRunId());
         json.put("produce_ts_ms", stats.getProduceTsMs());
