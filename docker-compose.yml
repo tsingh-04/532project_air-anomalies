@@ -60,6 +60,14 @@ services:
         KT=/opt/kafka/bin/kafka-topics.sh
         $$KT --bootstrap-server kafka:9092 --create --if-not-exists --topic aq-readings  --partitions ${INPUT_PARTITIONS:-4} --replication-factor 1
         $$KT --bootstrap-server kafka:9092 --create --if-not-exists --topic aq-anomalies --partitions ${INPUT_PARTITIONS:-4} --replication-factor 1
+
+        /opt/kafka/bin/kafka-configs.sh \
+        --bootstrap-server kafka:9092 \
+        --entity-type topics \
+        --entity-name aq-anomalies \
+        --alter \
+        --add-config message.timestamp.type=LogAppendTime # Prevent historical timestamps from expiring output messages
+      
         echo "Topics:"
         $$KT --bootstrap-server kafka:9092 --describe
     restart: "no"
