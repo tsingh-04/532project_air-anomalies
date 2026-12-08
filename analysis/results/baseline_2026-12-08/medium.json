@@ -1,0 +1,8 @@
+{
+  "run_id": 1796773814385,
+  "target_rate": 2000.0,
+  "sent": 30000,
+  "failed": 0,
+  "seconds": 15.0,
+  "actual_rate": 2000.1
+}

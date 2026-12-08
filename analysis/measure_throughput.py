@@ -139,6 +139,10 @@ def main():
     input_partitions = get_partitions(consumer, args.input_topic)
     output_partitions = get_partitions(consumer, args.output_topic)
     consumer.assign(input_partitions + output_partitions)
+    # Assigning starts background fetching. With no new data each fetch waits up to
+    # fetch.wait.max.ms (500 ms), and every offset query queues behind one: samples then take
+    # ~3.5 s instead of ~15 ms. Pausing stops the fetching; offset queries still work.
+    consumer.pause(input_partitions + output_partitions)
 
     print(f"Measuring throughput for input topic '{args.input_topic}' and output topic '{args.output_topic}' every {args.interval} seconds.")
 

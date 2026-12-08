@@ -7,17 +7,34 @@ documentation, not to write the project's main code. The measurement and analysi
 (`passthrough.py`, `measure_latency.py`, `measure_throughput.py`, the experiment runner, the
 analysis) is Shivansh's to write. AI help on these is limited to the README's categories:
 reviewing, testing, comments, debugging, and Docker/setup work. `measure_throughput.py` was
-written by Shivansh; AI debugged and fixed it on 2026-12-08 (listed in the README). If AI does
-more than this, update the "AI use" section of the main README to match.
+written by Shivansh; AI debugged and fixed it on 2026-12-08. At Shivansh's request on
+2026-12-08, AI also wrote the experiment runner (`run_grid.py`) and the analysis
+(`analyze_results.py`). Both are listed in the README's "AI use" section; keep it in step.
 
 ---
 
 ## Resume here
 
-**Next task: step 5, the experiment runner (`analysis/run_grid.py`).** Step 4 is done and
-answered the open question: the pass-through job keeps up with ~290k msg/s, so the ~100k msg/s
-limit was the Python latency consumer's (see "Findings"). Before writing the sweep, find the
-producer's highest *steady* fixed rate (see step 4, "Sweep rates").
+**State at end of 2026-12-08:** steps 4, 5 (runner) and 6 (analysis script) are written and
+tested; the grids were started but **not finished** (lab machine had to be left). Next:
+
+1. Run the grids (~2 h unattended, keep the Mac idle meanwhile):
+   ```bash
+   python analysis/run_grid.py --experiment passthrough_latency --mode latency \
+       --rates 500 2000 8000 --parallelism 1 2 4 --repeats 3
+   python analysis/run_grid.py --experiment passthrough_throughput --mode throughput \
+       --rates 50000 100000 150000 200000 250000 --parallelism 1 2 4 --repeats 3
+   ```
+   `--skip-existing` resumes a grid that stopped partway. Results: `analysis/results/raw/`.
+2. `python analysis/analyze_results.py` -> `analysis/results/summary/` (tables + charts).
+   Look at the charts, check the definitions (top of `analyze_results.py`) are ones you'll
+   defend, then `git add -f analysis/results/summary`.
+3. Record the findings here, write up step 7, then message Maria (bugs listed below).
+
+**Before measuring on any machine:** check `lsof -nP -iTCP:9094 -sTCP:LISTEN` shows only ONE
+`ssh` process from today. On 2026-12-08 a Colima VM from the previous day was still running
+(its files deleted, the VM not stopped) and held ports 8081/9094, so every test went to the
+old VM while two VMs shared the CPUs. Fix: stop the old VM's processes, `colima start`.
 
 **Progress:** a bit under half done. Setup and the measurement foundation are finished. Left:
 roughly 15–20 hours of your own work, plus about 4 hours of experiments that run unattended.
@@ -25,14 +42,14 @@ roughly 15–20 hours of your own work, plus about 4 hours of experiments that r
 | # | Task | Status | Your effort | Machine time |
 |---|---|---|---|---|
 | — | Environment, data, tests | Done | | |
-| 2 | Producer baseline | Done | | |
+| 2 | Producer baseline | Done; re-run 2026-12-08 on the clean stack (`analysis/results/baseline_2026-12-08/`) | | |
 | 1 | Pass-through Flink job | Done (`flink/jobs/passthrough.py`) | | |
 | 3 | Latency consumer | Done (`analysis/measure_latency.py`) | | |
 | 4 | `measure_throughput.py` | Done (`analysis/measure_throughput.py`) | | |
-| 5 | Experiment runner | To do | ~3–5 h (the biggest piece) | |
-| 5b | Full grid on the pass-through job | To do | ~30 min | ~2 h |
+| 5 | Experiment runner | Done (`analysis/run_grid.py`, smoke-tested) | | |
+| 5b | Full grid on the pass-through job | **Next**: started, not finished | | ~2 h |
 | 5c | Full grid on Maria's job | **Blocked**: her job exists but has bugs (see "Changes from teammates") | ~30 min | ~2 h |
-| 6 | Analysis and charts | To do | ~3–4 h | |
+| 6 | Analysis and charts | Script done (`analysis/analyze_results.py`); run it on the grid | | |
 | 7 | Write-up | To do | ~3–5 h | |
 
 **To pick up again:**
@@ -136,6 +153,18 @@ result in this file was measured on the M2 Max lab Mac.
 ---
 
 ## Findings so far
+
+### Producer baseline re-run (2026-12-08, clean stack, no Flink job)
+
+low 500.1, medium 2,000.1, high 8,000.1 msg/s (15 s each); max (`--rate 0`) 231,304 /
+243,122 / 229,308 msg/s. All PASS. Raw files: `analysis/results/baseline_2026-12-08/`.
+The max runs now agree within 6%; the 2x spread on 2026-12-07 was most likely the second
+(stale) VM competing for CPU, not machine noise. Steady fixed rates hold up to 250k msg/s
+after a 2–4 s start-up wobble (measured on the stale VM; re-check in the throughput grid).
+
+Also fixed 2026-12-08: `measure_throughput.py` sampled every ~3.5 s instead of 1 s when
+topics were idle (assigned partitions start fetches that offset queries wait behind);
+the partitions are now paused.
 
 ### Producer baseline (2026-12-07)
 

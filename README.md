@@ -195,6 +195,7 @@ Claude (Anthropic) was used as a coding assistant to do the following:
 - Setting up Docker on a Mac without admin rights (`setup_mac_no_sudo.sh`) and fixing the Flink Dockerfile so it builds on Apple Silicon.
 - Developing unit tests and message correctness verification scripts.
 - Creating performance experiment scripts, results tables, and visualizations.
+- Writing the experiment runner (`analysis/run_grid.py`) and the results analysis and charts (`analysis/analyze_results.py`), at Shivansh's request.
 - Improving code readability.
 - Drafting and revising README documentation.
 
