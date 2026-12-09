@@ -31,40 +31,37 @@ CSV of readings ──> replay_producer.py ──> Kafka topic: aq-readings ─�
 ## Quick start
 
 ```bash
-# 1. Build the Java Flink job
-mvn -f flink/java/pom.xml clean package -DskipTests
-
-# 2. Start Kafka + Flink (the first build downloads ~1 GB and takes a few minutes)
+# 1. Start Kafka + Flink (the first build downloads ~1 GB and takes a few minutes)
 docker compose up -d --build
 
-# 3. Check that it's running
+# 2. Check that it's running
 docker compose ps                    # kafka-init should show "Exited (0)", everything else "running"
 docker compose logs kafka-init       # should list topics aq-readings and aq-anomalies
 
-# 4. Install the producer's dependencies (a virtual environment is recommended)
+# 3. Install the producer's dependencies (a virtual environment is recommended)
 python -m venv .venv
 source .venv/bin/activate            # Windows: .venv\Scripts\activate
 pip install -r producer/requirements.txt
 
-# 5. Start the Flink smoke-test job (reads Kafka and prints)
+# 4. Start the Flink smoke-test job (reads Kafka and prints)
 docker compose exec jobmanager flink run -d -py /opt/flink/jobs/smoke_test.py
 
-# 6. Submit the Java Flink streaming job (parallelism = 2)
+# 5. Submit the Java Flink streaming job (parallelism = 2)
 docker compose exec jobmanager \
   flink run -d -p 2 \
   -c pm25report.ReadingFunctionJob \
   /opt/flink/usrlib/airquality-0.1.jar kafka
   
-# 7. Open a second terminal and activate the virtual environment
+# 6. Open a second terminal and activate the virtual environment
 source .venv/bin/activate
 
-# 8. Send some real readings in the second terminal (download and clean them first, see data/README.md)
+# 7. Send some real readings in the second terminal (download and clean them first, see data/README.md)
 python producer/replay_producer.py --file data/processed/readings.csv --rate 50 --limit 500
 
-# 9. Confirm Flink received it
+# 8. Confirm Flink received it
 docker compose logs --tail 20 taskmanager
 
-# 10. Inspect the processed statistics in Kafka
+# 9. Inspect the processed statistics in Kafka
 docker compose exec kafka \
   /opt/kafka/bin/kafka-console-consumer.sh \
   --bootstrap-server kafka:9092 \
@@ -143,6 +140,10 @@ accuracy, and the drop/order checker. If Kafka is running (`docker compose up -d
 and `data/processed/readings.csv` exists, one more test sends real readings through Kafka and
 checks they arrive complete and in order. The unit tests use a few hand-written rows (for example,
 a negative PM2.5 value) to check each cleaning rule; there is no generated dataset.
+
+```bash
+mvn -f flink/java/pom.xml clean test
+```
 
 ### Spreading sensors over partitions
 

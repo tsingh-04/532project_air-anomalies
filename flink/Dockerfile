@@ -1,3 +1,13 @@
+# Build the Java Flink job JAR
+FROM maven:3.9-eclipse-temurin-11 AS java-builder
+
+WORKDIR /app
+
+COPY java/pom.xml .
+COPY java/src ./src
+
+RUN mvn clean package -DskipTests
+
 # Flink 1.18 image with Python (PyFlink) and the Kafka connector pre-installed.
 FROM flink:1.18.1-scala_2.12-java11
 
@@ -23,6 +33,9 @@ RUN apt-get update -y && \
 ADD https://repo.maven.apache.org/maven2/org/apache/flink/flink-sql-connector-kafka/3.1.0-1.18/flink-sql-connector-kafka-3.1.0-1.18.jar /opt/flink/lib/
 RUN chmod 644 /opt/flink/lib/flink-sql-connector-kafka-3.1.0-1.18.jar
 
-COPY java/target/airquality-0.1.jar /opt/flink/usrlib/airquality-0.1.jar
+# Copy the compiled JAR into the Flink image
+COPY --from=java-builder \
+         /app/target/airquality-0.1.jar \
+         /opt/flink/usrlib/airquality-0.1.jar
 
 WORKDIR /opt/flink
