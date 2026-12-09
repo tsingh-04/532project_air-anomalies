@@ -34,6 +34,18 @@ class TestProducer(unittest.TestCase):
         self.assertEqual(len(msgs), 10)
         self.assertEqual([m["seq"] for k, m in msgs if k == "pa_0"], [0, 1, 2, 3, 4])
 
+    def test_advance_time_on_loop_keeps_event_time_increasing(self):
+        data = [{"sensor_id": "pa_0", "event_time": f"2023-06-01T00:{m:02d}:00Z", "pm25": 1.0}
+                for m in (0, 10, 20)]
+        times = [m["event_time"] for _, m in make_messages(data, limit=7, loop=True,
+                                                          advance_time=True)]
+        self.assertEqual(times, ["2023-06-01T00:00:00Z", "2023-06-01T00:10:00Z",
+                                 "2023-06-01T00:20:00Z", "2024-06-01T00:00:00Z",
+                                 "2024-06-01T00:10:00Z", "2024-06-01T00:20:00Z",
+                                 "2025-06-01T00:00:00Z"])
+        self.assertEqual(times, sorted(times))
+        self.assertEqual(data[0]["event_time"], "2023-06-01T00:00:00Z")   # input rows unchanged
+
     def test_rate_is_close_to_target(self):
         sent_values = []
         sent, seconds, _ = replay(make_messages(rows(5, 100)), lambda k, v: sent_values.append(v),

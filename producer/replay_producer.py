@@ -36,6 +36,9 @@ def parse_args(argv=None):
     p.add_argument("--rate", type=float, default=100, help="Messages/sec (0 = as fast as possible)")
     p.add_argument("--limit", type=int, default=0, help="Stop after N messages (0 = whole file)")
     p.add_argument("--loop", action="store_true", help="Start the file again when it ends")
+    p.add_argument("--advance-time-on-loop", action="store_true",
+                   help="With --loop, move each repeat of the file one year later, so event time "
+                        "keeps increasing (event-time windows would otherwise drop repeats as late)")
     p.add_argument("--topic", default="aq-readings")
     p.add_argument("--spread-sensors", type=int, metavar="N",
                    help="Spread sensors evenly over N partitions instead of hashing the key")
@@ -67,20 +70,36 @@ def sensor_partitions(rows, n_partitions):
     return {s: i % n_partitions for i, s in enumerate(sensors)}
 
 
-def make_messages(rows, limit=0, loop=False):
-    """Yield (key, message) pairs in file order, adding a per-sensor seq number."""
+def check_advance_time(rows):
+    """Moving repeats by whole years keeps them in order only if the data spans under a year."""
+    years = {row["event_time"][:4] for row in rows}
+    if len(years) != 1:
+        raise SystemExit("--advance-time-on-loop needs data from a single calendar year")
+
+
+def make_messages(rows, limit=0, loop=False, advance_time=False):
+    """Yield (key, message) pairs in file order, adding a per-sensor seq number.
+
+    With advance_time, repeat k of the file has its event_time moved k years later
+    (only the year digits change, so this costs almost nothing per message)."""
     seq = {}
     count = 0
+    repeat = 0
     while True:
         for row in rows:
             if limit and count >= limit:
                 return
             n = seq.get(row["sensor_id"], 0)
             seq[row["sensor_id"]] = n + 1
-            yield row["sensor_id"], dict(row, seq=n)
+            msg = dict(row, seq=n)
+            if advance_time and repeat:
+                t = row["event_time"]
+                msg["event_time"] = str(int(t[:4]) + repeat) + t[4:]
+            yield row["sensor_id"], msg
             count += 1
         if not loop:
             return
+        repeat += 1
 
 
 def replay(messages, send, rate, run_id):
@@ -111,6 +130,8 @@ def main(argv=None):
     run_id = int(time.time() * 1000)        # lets verify_topic.py pick out this run
     errors = []
     partition_of = sensor_partitions(rows, args.spread_sensors) if args.spread_sensors else {}
+    if args.advance_time_on_loop:
+        check_advance_time(rows)
 
     if args.dry_run:
         producer = None
@@ -141,8 +162,9 @@ def main(argv=None):
             producer.poll(0)
 
     print(f"Sending {args.file} to {args.topic} at {args.rate:g} msg/s (0 = max)")
-    sent, elapsed, per_second = replay(make_messages(rows, args.limit, args.loop),
-                                       send, args.rate, run_id)
+    sent, elapsed, per_second = replay(
+        make_messages(rows, args.limit, args.loop, args.advance_time_on_loop),
+        send, args.rate, run_id)
     if producer:
         producer.flush(30)
 

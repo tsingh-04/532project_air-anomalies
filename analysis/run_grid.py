@@ -35,8 +35,8 @@ PY = sys.executable
 JOBS = {
     # name -> command run inside the jobmanager container; {p} is the parallelism
     "passthrough": "flink run -d -p {p} -py /opt/flink/jobs/passthrough.py",
-    # Maria's job (branch marsof02/flink); needs the jar built and mounted at /opt/flink/java-jars
-    "maria": "flink run -d -p {p} -c pm25report.ReadingFunctionJob /opt/flink/java-jars/airquality-0.1.jar kafka",
+    # Maria's job (branch marsof02/flink); its Dockerfile builds the jar into /opt/flink/usrlib
+    "maria": "flink run -d -p {p} -c pm25report.ReadingFunctionJob /opt/flink/usrlib/airquality-0.1.jar kafka",
 }
 TOPICS = ["aq-readings", "aq-anomalies"]
 
@@ -192,7 +192,8 @@ def run_once(args, p, rate, rep, run_dir):
     started = time.time()
     producer = subprocess.run(
         [PY, "producer/replay_producer.py", "--file", args.data, "--rate", str(rate),
-         "--limit", str(rate * args.duration), "--loop", "--spread-sensors", str(args.partitions),
+         "--limit", str(rate * args.duration), "--loop", "--advance-time-on-loop",
+         "--spread-sensors", str(args.partitions),
          "--rate-log", os.path.join(run_dir, "producer_rate.csv"),
          "--stats-out", os.path.join(run_dir, "producer.json")],
         cwd=ROOT, capture_output=True, text=True)
