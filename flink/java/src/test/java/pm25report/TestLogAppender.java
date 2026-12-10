@@ -1,4 +1,4 @@
-package spendreport;
+package pm25report;
 
 import org.apache.logging.log4j.core.LogEvent;
 import org.apache.logging.log4j.core.appender.AbstractAppender;

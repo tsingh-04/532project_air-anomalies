@@ -1,19 +1,14 @@
-package spendreport;
+package pm25report;
 
 import org.apache.logging.log4j.Level;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.core.Logger;
 import org.apache.logging.log4j.core.config.Configurator;
 import org.junit.jupiter.api.Test;
-import pm25report.ReadingAnomalySink;
-import pm25report.ReadingChangeSink;
-import pm25report.ReadingFunctionJob;
-import pm25report.ReadingStatsSink;
 
 import java.util.List;
 
-import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 class ReadingFunctionJobTest {
 
@@ -60,10 +55,14 @@ class ReadingFunctionJobTest {
             ReadingFunctionJob.main(new String[]{});
 
             List<String> logs = appender.getMessages();
+            logs.stream()
+                    .filter(s -> s.contains("ReadingChangeSink"));
+//                    .forEach(System.out::println);
 
             String windowStart = "1793534400000"; // 2026-11-01 12:00 UTC
             String windowEnd = "1793536200000";   // 2026-11-01 12:30 UTC
 
+            // Verify rolling averages and maximums for both sensors
             assertTrue(logs.stream().anyMatch(s ->
                     s.contains("ReadingStatsSink") &&
                             s.contains("sensorId=100001,") &&
@@ -82,6 +81,7 @@ class ReadingFunctionJobTest {
                             s.contains("maximum=60.0")
             ));
 
+            // Verify anomaly detection for windows above and below the threshold
             assertTrue(logs.stream().anyMatch(s ->
                     s.contains("ReadingAnomalySink") &&
                             s.contains("sensorId=100002,") &&
@@ -102,14 +102,68 @@ class ReadingFunctionJobTest {
                             s.contains("average=45.0")
             ));
 
-//            assertTrue(logs.stream().anyMatch(
-//                    s -> s.contains("ReadingStatsSink")));
-//
-//            assertTrue(logs.stream().anyMatch(
-//                    s -> s.contains("ReadingChangeSink")));
-//
-//            assertTrue(logs.stream().anyMatch(
-//                    s -> s.contains("ReadingAnomalySink")));
+            // Each sensor has five readings and should produce four changes.
+            assertEquals(8, logs.stream()
+                    .filter(s -> s.contains("ReadingChangeSink"))
+                    .count());
+
+            // Sensor 100001: increase
+            assertTrue(logs.stream().anyMatch(s ->
+                    s.contains("ReadingChangeSink") &&
+                            s.contains("sensorId=100001,") &&
+                            s.contains("timestamp=1793535000000") &&
+                            s.contains("change=10.0,")
+            ));
+
+            // Sensor 100001: decrease
+            assertTrue(logs.stream().anyMatch(s ->
+                    s.contains("ReadingChangeSink") &&
+                            s.contains("sensorId=100001,") &&
+                            s.contains("timestamp=1793535600000") &&
+                            s.contains("change=-10.0,")
+            ));
+
+            // Sensor 100002: decrease
+            assertTrue(logs.stream().anyMatch(s ->
+                    s.contains("ReadingChangeSink") &&
+                            s.contains("sensorId=100002,") &&
+                            s.contains("timestamp=1793535000000") &&
+                            s.contains("change=-25.0,")
+            ));
+
+            // Sensor 100002: increase
+            assertTrue(logs.stream().anyMatch(s ->
+                    s.contains("ReadingChangeSink") &&
+                            s.contains("sensorId=100002,") &&
+                            s.contains("timestamp=1793536800000") &&
+                            s.contains("change=10.0,")
+            ));
+
+            // Neither sensor should produce a change for its first reading.
+            assertFalse(logs.stream().anyMatch(s ->
+                    s.contains("ReadingChangeSink") &&
+                            s.contains("timestamp=1793534400000")
+            ));
+
+            // Window: 12:10 - 12:40
+            assertTrue(logs.stream().anyMatch(s ->
+                    s.contains("ReadingStatsSink") &&
+                            s.contains("sensorId=100001,") &&
+                            s.contains("windowStart=1793535000000") &&
+                            s.contains("windowEnd=1793536800000") &&
+                            s.contains("average=23.333") &&
+                            s.contains("maximum=40.0")
+            ));
+
+            // Window: 12:20 - 12:50
+            assertTrue(logs.stream().anyMatch(s ->
+                    s.contains("ReadingStatsSink") &&
+                            s.contains("sensorId=100001,") &&
+                            s.contains("windowStart=1793535600000") &&
+                            s.contains("windowEnd=1793537400000") &&
+                            s.contains("average=33.333") &&
+                            s.contains("maximum=50.0")
+            ));
 
         } finally {
             statsLogger.removeAppender(appender);

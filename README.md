@@ -16,8 +16,13 @@ CSV of readings ──> replay_producer.py ──> Kafka topic: aq-readings ─�
 ├── producer/               Kafka replay producer + topic checker     
 ├── tests/                  Unit tests + Kafka end-to-end test
 ├── flink/
-│   ├── Dockerfile          Flink 1.18 + PyFlink + Kafka connector
-│   └── jobs/               Flink streaming jobs                      
+│   ├── Dockerfile          Flink 1.18 + PyFlink + Kafka connector + Java JAR build
+│   ├── jobs/               Python Flink streaming jobs
+│   └── java/               Java Flink streaming pipeline
+│       ├── pom.xml         Maven dependencies and build configuration
+│       └── src/
+│           ├── main/       Pipeline implementation
+│           └── test/       JUnit tests and test                      
 ├── analysis/               Measurements, experiments, charts         
 └── data/                   Data notes (the downloaded data itself is git-ignored)
 ```
@@ -28,6 +33,7 @@ CSV of readings ──> replay_producer.py ──> Kafka topic: aq-readings ─�
   On a Mac where you have no admin rights, run `bash setup_mac_no_sudo.sh` instead: it installs
   Docker through Colima in your home folder, with no sudo or Homebrew needed
 - Python 3.10+
+- Java 11 and Maven (for building and running Java tests locally).
 - Git
 
 ## Quick start
@@ -131,6 +137,11 @@ docker compose exec jobmanager flink cancel <JOB_ID>
 ```
 Then resubmit the job with the desired -p value.
 
+The Java job supports two input sources. Passing `kafka` as an argument
+uses `ReadingKafkaSource.java` to consume readings from Kafka. Without
+this argument, `ReadingSource.java` reads local PurpleAir JSON files
+for development and testing.
+
 ### Tests
 
 ```bash
@@ -146,6 +157,14 @@ a negative PM2.5 value) to check each cleaning rule; there is no generated datas
 ```bash
 mvn -f flink/java/pom.xml clean test
 ```
+
+These cover Kafka message parsing, invalid input handling, metadata
+preservation, output serialization, rolling averages and maximums,
+overlapping sliding windows, window boundaries, anomaly detection,
+reading-to-reading changes, per-sensor state, and watermark progression.
+The pipeline integration test uses two hand-written JSON files containing
+readings from two sensors (`flink/java/src/test/resources/test_data/`).
+The Java tests do not require Docker, Kafka, or downloaded PurpleAir data.
 
 ### Spreading sensors over partitions
 
@@ -186,11 +205,63 @@ once the images are pulled). It writes the table to `analysis/results/results_ta
 Re-run it on the machine used for the final experiments, since absolute numbers depend
 on hardware.
 
+## Flink stream processing
+
+The Java Flink job (`flink/java/`) reads JSON messages from `aq-readings`
+and processes them using the DataStream API.
+
+1. `ReadingKafkaSource.java` consumes readings from the Kafka input topic.
+2. `ReadingParser.java` parses incoming JSON messages, preserves metadata,
+   and logs and skips invalid readings.
+3. `ReadingFunctionJob.java` sets up event-time processing with a one-minute
+   bounded out-of-orderness watermark strategy and a 30-second idleness
+   timeout. It also detects anomalies when a window's average PM2.5
+   concentration exceeds 35 µg/m³.
+4. `ReadingStatsFunction.java` computes rolling averages and maximums
+   per sensor using 30-minute sliding windows with a 10-minute slide.
+5. `ReadingChangeFunction.java` uses keyed `ValueState` to calculate the
+   difference between consecutive readings for each sensor in arrival order.
+6. `ReadingKafkaSink.java` publishes window statistics and anomaly flags
+   to `aq-anomalies`. Metadata from the reading with the latest event
+   timestamp in each window is preserved for latency measurements.
+
+Per-record output logging is disabled in the Docker environment to reduce
+logging overhead during performance experiments.
+
+### Message format (topic `aq-anomalies`)
+
+The key is `sensor_id`, and the value contains the rolling statistics
+for a window. The value is JSON:
+
+```json
+{"sensor_id": "pa_3642", "window_start": 1685577600000, "window_end": 1685579400000,
+ "average": 40.0, "maximum": 50.0, "is_anomaly": true,
+ "seq": 2, "run_id": 1796624620435, "produce_ts_ms": 1796624620436}
+```
+
+- `window_start`, `window_end`: start (inclusive) and end (exclusive) of
+  the event-time window, in milliseconds since the Unix epoch.
+- `average`: average PM2.5 concentration in the window (µg/m³).
+- `maximum`: maximum PM2.5 concentration in the window (µg/m³).
+- `is_anomaly`: true if the window average exceeds 35 µg/m³.
+- `seq`, `run_id`, `produce_ts_ms`: metadata from the reading with the
+  latest event timestamp in the window.
+
+Since the windows overlap, a reading can contribute to multiple windows.
+The number of output messages is not necessarily equal to the number
+of input messages.
+
 ## Experiment knobs
 
 - **Input rate:** the producer's `--preset low|medium|high`, or `--rate`
 - **Kafka partitions:** `INPUT_PARTITIONS=8 docker compose up -d` (default 4; run `docker compose down -v` first if you want fewer partitions). Pass the same number to the producer's `--spread-sensors` so every partition gets data
 - **Flink parallelism:** `flink run -p 4 ...` (the TaskManager has 4 slots; raise `taskmanager.numberOfTaskSlots` in `docker-compose.yml` to go higher)
+- **Window size and slide:** 30-minute windows with a 10-minute slide
+    (configured in `ReadingFunctionJob.java`)
+- **Watermark delay:** 1 minute of bounded out-of-orderness, with a
+  30-second idleness timeout
+- **Anomaly threshold:** window average greater than 35 µg/m³
+  (configured in `ReadingFunctionJob.java`)
 
 ## Team Git workflow
 
